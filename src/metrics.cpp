@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <string>
 #include <string_view>
-#include <utility>
 
 Metrics::Metrics() {
     if (PdhOpenQueryW(nullptr, 0, &query_) != ERROR_SUCCESS) {
@@ -26,6 +25,7 @@ Metrics::Metrics() {
         gpuShared_ = AddCounter(L"\\GPU Adapter Memory(*)\\Shared Usage");
         PdhCollectQueryData(query_);  // baseline for the rate counters
     }
+    FindEfficiencyCores();
     Snapshot baseline;
     SampleNetwork(baseline);
 }
@@ -66,6 +66,27 @@ void Metrics::ReadInstances(PDH_HCOUNTER counter, Visitor visit) {
     }
 }
 
+void Metrics::FindEfficiencyCores() {
+    DWORD bytes = 0;
+    GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &bytes);
+    std::vector<std::byte> buffer(bytes);
+    const auto info = [&](size_t offset) {
+        return reinterpret_cast<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(buffer.data() + offset);
+    };
+    if (bytes == 0 || !GetLogicalProcessorInformationEx(RelationProcessorCore, info(0), &bytes)) return;
+
+    // A higher class means a faster core. When all cores are alike they share one class.
+    BYTE fastest = 0;
+    for (size_t offset = 0; offset < bytes; offset += info(offset)->Size)
+        fastest = std::max(fastest, info(offset)->Processor.EfficiencyClass);
+    for (size_t offset = 0; offset < bytes; offset += info(offset)->Size) {
+        const PROCESSOR_RELATIONSHIP& core = info(offset)->Processor;
+        if (core.EfficiencyClass == fastest) continue;
+        for (int number = 0; number < 64; ++number)
+            if (core.GroupMask[0].Mask & (KAFFINITY{1} << number)) efficiencyCores_.insert({core.GroupMask[0].Group, number});
+    }
+}
+
 void Metrics::SampleCounters(Snapshot& s) {
     if (!query_ || PdhCollectQueryData(query_) != ERROR_SUCCESS) return;
 
@@ -81,7 +102,7 @@ void Metrics::SampleCounters(Snapshot& s) {
         const int number = _wtoi(std::wstring(name.substr(comma + 1)).c_str());
         cores[{group, number}] = std::clamp(percent, 0.0, 100.0);
     });
-    for (const auto& [core, percent] : cores) s.corePercents.push_back(percent);
+    for (const auto& [core, percent] : cores) s.cores.push_back({percent, efficiencyCores_.contains(core)});
 
     if (auto v = ReadValue(cpuFrequency_); v && *v > 0) s.cpuGhz = *v / 1000.0;
 

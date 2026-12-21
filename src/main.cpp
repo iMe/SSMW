@@ -18,6 +18,7 @@ constexpr wchar_t kAppName[] = L"SystemWidget";
 constexpr wchar_t kSettingsKey[] = L"Software\\SystemWidget";
 constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr DWORD kSampleIntervalMs = 1000;
+constexpr int kMargin = 12;  // distance from the screen edges, in device-independent pixels
 
 constexpr UINT WM_APP_TRAY = WM_APP + 1;
 constexpr UINT WM_APP_SAMPLE = WM_APP + 2;  // lParam owns a Snapshot*
@@ -109,8 +110,7 @@ private:
     void AddTrayIcon();
     void ShowMenu(POINT at);
     void SetVisible(bool visible);
-    void PlaceInitially();
-    void KeepOnScreen();
+    void PinToCorner();
     void UpdateZOrder();
     bool DesktopIsRaised() const;
     HWND InsertAfter() const { return alwaysOnTop_ || desktopRaised_ ? HWND_TOPMOST : HWND_BOTTOM; }
@@ -186,33 +186,15 @@ void App::SetVisible(bool visible) {
     if (visible) UpdateZOrder();
 }
 
-void App::PlaceInitially() {
+// Keeps the widget in the top right corner of the primary monitor, clear of the taskbar.
+void App::PinToCorner() {
     RECT window;
+    RECT work;
     GetWindowRect(hwnd_, &window);
-    constexpr DWORD unset = 0x80000000;
-    const DWORD x = ReadSetting(L"X", unset);
-    const DWORD y = ReadSetting(L"Y", unset);
-    POINT position;
-    if (x != unset && y != unset) {
-        position = {static_cast<LONG>(x), static_cast<LONG>(y)};
-    } else {
-        RECT work;
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-        const int margin = MulDiv(24, GetDpiForWindow(hwnd_), 96);
-        position = {work.right - (window.right - window.left) - margin, work.top + margin};
-    }
-    SetWindowPos(hwnd_, nullptr, position.x, position.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-}
-
-// Moves the widget back when a monitor was unplugged or the resolution changed.
-void App::KeepOnScreen() {
-    RECT window;
-    GetWindowRect(hwnd_, &window);
-    MONITORINFO monitor{sizeof(monitor)};
-    GetMonitorInfoW(MonitorFromRect(&window, MONITOR_DEFAULTTONEAREST), &monitor);
-    const RECT& work = monitor.rcWork;
-    const LONG x = std::max(work.left, std::min(window.left, work.right - (window.right - window.left)));
-    const LONG y = std::max(work.top, std::min(window.top, work.bottom - (window.bottom - window.top)));
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    const int margin = MulDiv(kMargin, GetDpiForWindow(hwnd_), 96);
+    const LONG x = work.right - (window.right - window.left) - margin;
+    const LONG y = work.top + margin;
     if (x != window.left || y != window.top)
         SetWindowPos(hwnd_, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
@@ -263,12 +245,11 @@ LRESULT App::Handle(UINT message, WPARAM wParam, LPARAM lParam) {
             const std::unique_ptr<Snapshot> snapshot(reinterpret_cast<Snapshot*>(lParam));
             renderer_.AddSample(*snapshot);
             if (FAILED(renderer_.Draw(hwnd_))) return 0;
+            PinToCorner();
             if (!hasSample_) {
                 hasSample_ = true;
-                PlaceInitially();
                 if (visible_) ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
             }
-            if (!(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) KeepOnScreen();  // not in the middle of a drag
             UpdateZOrder();
             return 0;
         }
@@ -277,17 +258,10 @@ LRESULT App::Handle(UINT message, WPARAM wParam, LPARAM lParam) {
             UpdateZOrder();
             return 0;
 
-        case WM_NCHITTEST:
-            return HTCAPTION;  // drag from anywhere
-        case WM_NCRBUTTONUP:
-            ShowMenu({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
-            return 0;
-        case WM_EXITSIZEMOVE: {
-            KeepOnScreen();
-            RECT window;
-            GetWindowRect(hwnd_, &window);
-            WriteSetting(L"X", static_cast<DWORD>(window.left));
-            WriteSetting(L"Y", static_cast<DWORD>(window.top));
+        case WM_RBUTTONUP: {
+            POINT at{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            ClientToScreen(hwnd_, &at);
+            ShowMenu(at);
             return 0;
         }
         case WM_WINDOWPOSCHANGING: {
@@ -297,14 +271,13 @@ LRESULT App::Handle(UINT message, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
 
-        case WM_DPICHANGED: {
-            const auto* suggested = reinterpret_cast<const RECT*>(lParam);
-            SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        case WM_DPICHANGED:
             if (hasSample_) renderer_.Draw(hwnd_);
+            PinToCorner();
             return 0;
-        }
         case WM_DISPLAYCHANGE:
-            if (hasSample_) KeepOnScreen();
+        case WM_SETTINGCHANGE:  // includes the taskbar moving or resizing
+            PinToCorner();
             return 0;
 
         case WM_APP_TRAY:
@@ -401,7 +374,7 @@ int LogSamples(const wchar_t* path) {
         const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;
         print("cpu%", s.cpuPercent);
         fprintf(file, "cores%%=");
-        for (const double percent : s.corePercents) fprintf(file, "%.0f,", percent);
+        for (const Core& core : s.cores) fprintf(file, "%.0f%s,", core.percent, core.efficiency ? "e" : "");
         fprintf(file, " ");
         print("cpuGHz", s.cpuGhz);
         print("cpuW", s.cpuWatts);

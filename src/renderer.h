@@ -24,11 +24,12 @@ public:
 private:
     // Rows stay once their metric has been seen, so a missed sample doesn't resize the widget.
     struct Rows {
-        bool cpu = false, cores = false, gpu = false, ram = false, temperature = false, power = false, network = false,
+        bool cpu = false, gpu = false, ram = false, temperature = false, power = false, network = false,
              battery = false;
     };
 
     float Height() const;
+    size_t CoreRows() const;
     HRESULT EnsureBitmap(SIZE size);
     void ReleaseBitmap();
     void Paint(float height);
@@ -36,7 +37,8 @@ private:
               DWRITE_TEXT_ALIGNMENT alignment);
     void LabelledRow(float y, const wchar_t* label, const std::wstring& detail, const std::wstring& value);
     void Bar(float y, double fraction, D2D1_COLOR_F color);
-    void CoreBars(float y, const std::vector<double>& percents, D2D1_COLOR_F color);
+    void CoreBars(float y, const std::vector<Core>& cores);
+    void GraphBaseline(float y);
     void Graph(float y, const std::deque<float>& history, D2D1_COLOR_F color);
 
     Microsoft::WRL::ComPtr<ID2D1Factory> d2d_;
@@ -53,6 +55,9 @@ private:
 
     Snapshot snapshot_;
     Rows rows_;
-    std::deque<float> cpuHistory_;
+    size_t coreCount_ = 0;  // kept through missed samples, like rows_
+    bool mixedCores_ = false;              // the CPU has performance and efficiency cores
+    std::deque<float> cpuHistory_;         // performance cores if mixed, otherwise the whole CPU
+    std::deque<float> efficiencyHistory_;  // efficiency cores, only if mixed
     std::deque<float> gpuHistory_;
 };

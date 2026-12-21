@@ -14,24 +14,26 @@ constexpr float kPadding = 12;
 constexpr float kTextHeight = 20;
 constexpr float kGraphHeight = 28;
 constexpr float kCoreHeight = 18;
+constexpr float kCoreGap = 3;
+constexpr size_t kMaxCoresPerRow = 32;
 constexpr float kBarHeight = 4;
 constexpr float kGap = 10;
 constexpr float kCornerRadius = 10;
 constexpr size_t kHistoryLength = 60;
 
 constexpr float kGraphRow = kTextHeight + 4 + kGraphHeight + kGap;
-constexpr float kCoreRow = kCoreHeight + kGap;
 constexpr float kBarRow = kTextHeight + 4 + kBarHeight + kGap;
 constexpr float kTextRow = kTextHeight + 4;
 
-constexpr D2D1_COLOR_F kBackground{0.07f, 0.08f, 0.10f, 0.82f};
+constexpr D2D1_COLOR_F kBackground{0.07f, 0.08f, 0.10f, 0.60f};
 constexpr D2D1_COLOR_F kBorder{1, 1, 1, 0.12f};
 constexpr D2D1_COLOR_F kTrack{1, 1, 1, 0.10f};
 constexpr D2D1_COLOR_F kLabel{1, 1, 1, 0.95f};
 constexpr D2D1_COLOR_F kDetail{1, 1, 1, 0.65f};
 constexpr D2D1_COLOR_F kCpuColor{0.30f, 0.70f, 1.00f, 1};
+constexpr D2D1_COLOR_F kEfficiencyCoreColor{0.25f, 0.85f, 0.80f, 1};
 constexpr D2D1_COLOR_F kGpuColor{0.72f, 0.55f, 1.00f, 1};
-constexpr D2D1_COLOR_F kRamColor{0.30f, 0.82f, 0.62f, 1};
+constexpr D2D1_COLOR_F kRamColor{0.96f, 0.47f, 0.66f, 1};
 constexpr D2D1_COLOR_F kDriveColor{0.98f, 0.70f, 0.33f, 1};
 
 constexpr wchar_t kMissing[] = L"\u2013";
@@ -71,6 +73,17 @@ void Push(std::deque<float>& history, const std::optional<double>& percent) {
     if (history.size() > kHistoryLength) history.pop_front();
 }
 
+std::optional<double> AverageLoad(const std::vector<Core>& cores, bool efficiency) {
+    double sum = 0;
+    int count = 0;
+    for (const Core& core : cores) {
+        if (core.efficiency != efficiency) continue;
+        sum += core.percent;
+        ++count;
+    }
+    return count ? std::optional(sum / count) : std::nullopt;
+}
+
 }  // namespace
 
 Renderer::~Renderer() {
@@ -100,21 +113,28 @@ HRESULT Renderer::Initialize() {
 void Renderer::AddSample(const Snapshot& s) {
     snapshot_ = s;
     rows_.cpu |= s.cpuPercent.has_value();
-    rows_.cores |= !s.corePercents.empty();
+    if (!s.cores.empty()) coreCount_ = s.cores.size();
     rows_.gpu |= s.gpuPercent.has_value();
     rows_.ram |= s.ramTotalBytes.has_value();
     rows_.temperature |= s.temperatureC.has_value();
     rows_.power |= s.cpuWatts.has_value();
     rows_.network |= s.netDownBytesPerSec.has_value();
     rows_.battery |= s.battery.has_value();
-    Push(cpuHistory_, s.cpuPercent);
+    const auto efficiencyLoad = AverageLoad(s.cores, true);
+    mixedCores_ |= efficiencyLoad.has_value();
+    Push(cpuHistory_, mixedCores_ ? AverageLoad(s.cores, false) : s.cpuPercent);
+    if (mixedCores_) Push(efficiencyHistory_, efficiencyLoad);
     Push(gpuHistory_, s.gpuPercent);
+}
+
+size_t Renderer::CoreRows() const {
+    return (coreCount_ + kMaxCoresPerRow - 1) / kMaxCoresPerRow;
 }
 
 float Renderer::Height() const {
     float height = 2 * kPadding;
     if (rows_.cpu) height += kGraphRow;
-    if (rows_.cores) height += kCoreRow;
+    if (coreCount_) height += static_cast<float>(CoreRows()) * (kCoreHeight + kCoreGap) - kCoreGap + kGap;
     if (rows_.gpu) height += kGraphRow;
     if (rows_.ram) height += kBarRow;
     height += kBarRow * static_cast<float>(snapshot_.drives.size());
@@ -213,16 +233,19 @@ void Renderer::Paint(float height) {
     float y = kPadding;
     if (rows_.cpu) {
         LabelledRow(y, L"CPU", s.cpuGhz ? std::format(L"{:.1f} GHz", *s.cpuGhz) : L"", Percent(s.cpuPercent));
+        GraphBaseline(y + kTextHeight + 4);
+        Graph(y + kTextHeight + 4, efficiencyHistory_, kEfficiencyCoreColor);
         Graph(y + kTextHeight + 4, cpuHistory_, kCpuColor);
         y += kGraphRow;
     }
-    if (rows_.cores) {
-        CoreBars(y, s.corePercents, kCpuColor);
-        y += kCoreRow;
+    if (coreCount_) {
+        CoreBars(y, s.cores);
+        y += static_cast<float>(CoreRows()) * (kCoreHeight + kCoreGap) - kCoreGap + kGap;
     }
     if (rows_.gpu) {
         LabelledRow(y, L"GPU", s.gpuMemoryBytes ? std::format(L"{:.1f} GB", *s.gpuMemoryBytes / kGiB) : L"",
                     Percent(s.gpuPercent));
+        GraphBaseline(y + kTextHeight + 4);
         Graph(y + kTextHeight + 4, gpuHistory_, kGpuColor);
         y += kGraphRow;
     }
@@ -289,26 +312,33 @@ void Renderer::Bar(float y, double fraction, D2D1_COLOR_F color) {
     target_->FillRoundedRectangle({{kPadding, y, kPadding + width, y + kBarHeight}, radius, radius}, brush_.Get());
 }
 
-void Renderer::CoreBars(float y, const std::vector<double>& percents, D2D1_COLOR_F color) {
-    if (percents.empty()) return;
-    const float slot = (kWidth - 2 * kPadding) / static_cast<float>(percents.size());
-    const float gap = std::min(3.0f, slot * 0.25f);  // narrower on CPUs with many cores
-    const float bottom = y + kCoreHeight;
-    for (size_t i = 0; i < percents.size(); ++i) {
-        const float left = kPadding + slot * static_cast<float>(i) + gap / 2;
+void Renderer::CoreBars(float y, const std::vector<Core>& cores) {
+    if (cores.empty()) return;
+    // Split evenly over the rows: 40 cores are 20 + 20, not 32 + 8.
+    const size_t rows = CoreRows();
+    const size_t perRow = (cores.size() + rows - 1) / rows;
+    const float slot = (kWidth - 2 * kPadding) / static_cast<float>(perRow);
+    const float gap = std::min(kCoreGap, slot * 0.25f);  // narrower on CPUs with many cores
+    for (size_t i = 0; i < cores.size(); ++i) {
+        const float left = kPadding + slot * static_cast<float>(i % perRow) + gap / 2;
         const float right = left + slot - gap;
+        const float top = y + static_cast<float>(i / perRow) * (kCoreHeight + kCoreGap);
+        const float bottom = top + kCoreHeight;
         brush_->SetColor(kTrack);
-        target_->FillRectangle({left, y, right, bottom}, brush_.Get());
-        brush_->SetColor(color);
-        target_->FillRectangle({left, bottom - kCoreHeight * static_cast<float>(percents[i] / 100), right, bottom}, brush_.Get());
+        target_->FillRectangle({left, top, right, bottom}, brush_.Get());
+        brush_->SetColor(cores[i].efficiency ? kEfficiencyCoreColor : kCpuColor);
+        target_->FillRectangle({left, bottom - kCoreHeight * static_cast<float>(cores[i].percent / 100), right, bottom}, brush_.Get());
     }
+}
+
+void Renderer::GraphBaseline(float y) {
+    brush_->SetColor(kTrack);
+    target_->DrawLine({kPadding, y + kGraphHeight}, {kWidth - kPadding, y + kGraphHeight}, brush_.Get(), 1);
 }
 
 void Renderer::Graph(float y, const std::deque<float>& history, D2D1_COLOR_F color) {
     const float right = kWidth - kPadding;
     const float bottom = y + kGraphHeight;
-    brush_->SetColor(kTrack);
-    target_->DrawLine({kPadding, bottom}, {right, bottom}, brush_.Get(), 1);
     if (history.size() < 2) return;
 
     // The newest sample is at the right edge.

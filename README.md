@@ -13,7 +13,7 @@ The result is `build\SystemWidget.exe`, a standalone file.
 
 ## Use
 
-- Drag the widget anywhere. Its position is remembered.
+- The widget stays in the top right corner of the main screen.
 - Right-click the widget or its tray icon for the options. Left-click the tray icon to show or hide it.
 - `SystemWidget.exe --log samples.txt` writes five samples to a file and exits, to see what a PC reports.
 
@@ -24,6 +24,7 @@ Metrics the PC doesn't provide are left out.
 | Metric | API |
 |---|---|
 | CPU load (total and per core), clock | PDH `Processor Information`: `% Processor Utility`, `Actual Frequency` |
+| Core type | `GetLogicalProcessorInformationEx`. Efficiency cores are teal, performance cores blue. The graph shows the average of each type |
 | CPU power | PDH `Energy Meter`, `*_PKG` instances |
 | Temperature | PDH `Thermal Zone Information`, hottest zone. The firmware decides what a zone measures |
 | GPU load, memory | PDH `GPU Engine` (busiest engine), `GPU Adapter Memory` (dedicated + shared) |

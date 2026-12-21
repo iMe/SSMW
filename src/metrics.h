@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
+#include <utility>
 #include <vector>
 
 struct Battery {
@@ -17,6 +19,11 @@ struct Battery {
     bool charging = false;
     std::optional<double> watts;          // magnitude of the charge or discharge rate
     std::optional<int> minutesRemaining;  // only while discharging
+};
+
+struct Core {
+    double percent = 0;
+    bool efficiency = false;  // an efficiency core on a CPU that mixes core types
 };
 
 struct Drive {
@@ -28,7 +35,7 @@ struct Drive {
 // One reading of everything. An empty optional means this PC (or this sample) has no value.
 struct Snapshot {
     std::optional<double> cpuPercent;
-    std::vector<double> corePercents;     // one per logical processor, in Windows' order
+    std::vector<Core> cores;              // one per logical processor, in Windows' order
     std::optional<double> cpuGhz;
     std::optional<double> cpuWatts;
     std::optional<double> temperatureC;   // hottest ACPI thermal zone
@@ -65,6 +72,7 @@ private:
     template <class Visitor>
     void ReadInstances(PDH_HCOUNTER counter, Visitor visit);
 
+    void FindEfficiencyCores();
     void SampleCounters(Snapshot& s);
     void SampleNetwork(Snapshot& s);
     void SampleDrives(Snapshot& s);
@@ -79,6 +87,7 @@ private:
     PDH_HCOUNTER gpuDedicated_ = nullptr;
     PDH_HCOUNTER gpuShared_ = nullptr;
     std::vector<std::byte> buffer_;
+    std::set<std::pair<int, int>> efficiencyCores_;  // group, number
 
     std::map<uint64_t, Octets> netPrevious_;
     std::chrono::steady_clock::time_point netTime_{};
