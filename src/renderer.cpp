@@ -8,7 +8,9 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
-// All sizes are in device-independent pixels. Direct2D scales them to the monitor's DPI.
+// All sizes are in device-independent pixels. Direct2D scales them to the monitor's DPI,
+// times kScale, which sizes the whole widget, text included.
+constexpr float kScale = 0.85f;
 constexpr float kWidth = 200;
 constexpr float kPadding = 12;
 constexpr float kTextHeight = 20;
@@ -180,7 +182,7 @@ HRESULT Renderer::EnsureBitmap(SIZE size) {
 }
 
 HRESULT Renderer::Draw(HWND hwnd) {
-    const float dpi = static_cast<float>(GetDpiForWindow(hwnd));
+    const float dpi = static_cast<float>(GetDpiForWindow(hwnd)) * kScale;
     const float height = Height();
     SIZE size{std::lround(kWidth * dpi / 96), std::lround(height * dpi / 96)};
 
