@@ -1,13 +1,14 @@
 #include "metrics.h"
 #include "renderer.h"
 #include "resource.h"
+#include "updater.h"
 
 #include <commctrl.h>
 #include <shellapi.h>
 #include <windowsx.h>
 
-#include <algorithm>
 #include <cstdio>
+#include <format>
 #include <memory>
 #include <string>
 #include <thread>
@@ -16,16 +17,21 @@ namespace {
 
 constexpr wchar_t kAppName[] = L"SSMW";  // window class, startup entry and other internal names
 constexpr wchar_t kDisplayName[] = L"Simple System Monitor Widget";
+constexpr wchar_t kVersion[] = L"" APP_VERSION_STRING;
 constexpr wchar_t kSettingsKey[] = L"Software\\SSMW";
 constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr DWORD kSampleIntervalMs = 1000;
 constexpr int kMargin = 12;  // distance from the screen edges, in device-independent pixels
 
 constexpr UINT WM_APP_TRAY = WM_APP + 1;
-constexpr UINT WM_APP_SAMPLE = WM_APP + 2;  // lParam owns a Snapshot*
+constexpr UINT WM_APP_SAMPLE = WM_APP + 2;           // lParam owns a Snapshot*
+constexpr UINT WM_APP_UPDATE_CHECKED = WM_APP + 3;   // lParam owns an UpdateCheck*
+constexpr UINT WM_APP_UPDATE_INSTALLED = WM_APP + 4; // lParam owns a std::wstring* error, empty on success
 constexpr UINT_PTR kZOrderTimer = 1;
 
-enum Command : UINT { kShow = 1, kAlwaysOnTop, kStartWithWindows, kExit };
+enum Command : UINT { kShow = 1, kAlwaysOnTop, kStartWithWindows, kCheckForUpdates, kInstallUpdate, kExit };
+
+enum class UpdateState { Idle, Checking, Available, Installing };
 
 DWORD ReadSetting(const wchar_t* name, DWORD fallback) {
     DWORD value = 0;
@@ -101,7 +107,7 @@ private:
 
 class App {
 public:
-    int Run(HINSTANCE instance);
+    int Run(HINSTANCE instance, bool afterUpdate);
 
 private:
     static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
@@ -109,7 +115,12 @@ private:
     LRESULT Handle(UINT message, WPARAM wParam, LPARAM lParam);
 
     void AddTrayIcon();
+    void Notify(const wchar_t* title, const std::wstring& text, bool warning = false);
     void ShowMenu(POINT at);
+    void StartUpdateCheck(bool manual);
+    void StartUpdateInstall();
+    void UpdateChecked(const UpdateCheck& check);
+    void UpdateInstalled(const std::wstring& error);
     void SetVisible(bool visible);
     void PinToCorner();
     void UpdateZOrder();
@@ -127,6 +138,9 @@ private:
     bool alwaysOnTop_ = false;
     bool desktopRaised_ = false;
     bool hasSample_ = false;
+    UpdateState updateState_ = UpdateState::Idle;
+    bool manualCheck_ = false;  // report the result even when there is no update
+    Release update_;            // the newer version, while updateState_ is Available
     Renderer renderer_;
     Sampler sampler_;
 };
@@ -146,16 +160,45 @@ void App::AddTrayIcon() {
     Shell_NotifyIconW(NIM_SETVERSION, &data);
 }
 
+// Shows a Windows notification from the tray icon.
+void App::Notify(const wchar_t* title, const std::wstring& text, bool warning) {
+    NOTIFYICONDATAW data{sizeof(data)};
+    data.hWnd = hwnd_;
+    data.uID = 1;
+    data.uFlags = NIF_INFO;
+    data.dwInfoFlags = warning ? NIIF_WARNING : NIIF_INFO;
+    wcsncpy_s(data.szInfoTitle, title, _TRUNCATE);
+    wcsncpy_s(data.szInfo, text.c_str(), _TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY, &data);
+}
+
 void App::ShowMenu(POINT at) {
     HMENU menu = CreatePopupMenu();
-    const auto add = [&](Command id, const wchar_t* text, bool checked) {
-        AppendMenuW(menu, MF_STRING | (checked ? MF_CHECKED : 0u), id, text);
+    const auto add = [&](UINT id, const std::wstring& text, bool checked = false, bool enabled = true) {
+        AppendMenuW(menu, MF_STRING | (checked ? MF_CHECKED : 0u) | (enabled ? 0u : MF_GRAYED), id, text.c_str());
     };
+    add(0, std::format(L"SSMW {}", kVersion), false, false);
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     add(kShow, L"Show widget", visible_);
     add(kAlwaysOnTop, L"Always on top", alwaysOnTop_);
     add(kStartWithWindows, L"Start with Windows", StartsWithWindows());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    add(kExit, L"Exit", false);
+    switch (updateState_) {
+        case UpdateState::Idle:
+            add(kCheckForUpdates, L"&Check for updates");
+            break;
+        case UpdateState::Checking:
+            add(0, L"Checking for updates\u2026", false, false);
+            break;
+        case UpdateState::Available:
+            add(kInstallUpdate, std::format(L"&Update to version {}", update_.version));
+            break;
+        case UpdateState::Installing:
+            add(0, L"Updating\u2026", false, false);
+            break;
+    }
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    add(kExit, L"Exit");
 
     SetForegroundWindow(hwnd_);  // otherwise the menu doesn't close when clicking elsewhere
     const UINT command = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, hwnd_, nullptr);
@@ -173,10 +216,73 @@ void App::ShowMenu(POINT at) {
         case kStartWithWindows:
             SetStartWithWindows(!StartsWithWindows());
             break;
+        case kCheckForUpdates:
+            StartUpdateCheck(true);
+            break;
+        case kInstallUpdate:
+            StartUpdateInstall();
+            break;
         case kExit:
             DestroyWindow(hwnd_);
             break;
     }
+}
+
+// Update checks and installs run on their own threads and report back with a message. The
+// threads are detached: if the app exits first, the message has nowhere to go and is dropped.
+void App::StartUpdateCheck(bool manual) {
+    if (updateState_ == UpdateState::Checking || updateState_ == UpdateState::Installing) return;
+    manualCheck_ = manual;
+    updateState_ = UpdateState::Checking;
+    std::thread([hwnd = hwnd_] {
+        auto check = std::make_unique<UpdateCheck>(CheckForUpdate());
+        if (PostMessageW(hwnd, WM_APP_UPDATE_CHECKED, 0, reinterpret_cast<LPARAM>(check.get()))) check.release();
+    }).detach();
+}
+
+void App::StartUpdateInstall() {
+    if (updateState_ != UpdateState::Available) return;
+    updateState_ = UpdateState::Installing;
+    std::thread([hwnd = hwnd_, release = update_] {
+        auto error = std::make_unique<std::wstring>(DownloadAndInstall(release));
+        if (PostMessageW(hwnd, WM_APP_UPDATE_INSTALLED, 0, reinterpret_cast<LPARAM>(error.get()))) error.release();
+    }).detach();
+}
+
+void App::UpdateChecked(const UpdateCheck& check) {
+    updateState_ = UpdateState::Idle;
+    switch (check.result) {
+        case UpdateCheck::Result::UpdateAvailable:
+            update_ = check.release;
+            updateState_ = UpdateState::Available;
+            Notify(L"Update available",
+                   std::format(L"Version {} is available. Right-click the SSMW tray icon and choose Update to install it.",
+                               update_.version));
+            break;
+        case UpdateCheck::Result::UpToDate:
+            if (manualCheck_) Notify(L"No update available", std::format(L"You have the latest version, {}.", kVersion));
+            break;
+        case UpdateCheck::Result::NoReleases:
+            if (manualCheck_) Notify(L"No update available", L"No version has been released yet.");
+            break;
+        case UpdateCheck::Result::Failed:
+            // Checks at startup fail quietly, for example when the PC isn't online yet.
+            if (manualCheck_) Notify(L"Couldn't check for updates", check.error, true);
+            break;
+    }
+}
+
+void App::UpdateInstalled(const std::wstring& error) {
+    if (!error.empty()) {
+        updateState_ = UpdateState::Available;  // the current version keeps running; the user can try again
+        Notify(L"Update failed", error, true);
+        return;
+    }
+    updateState_ = UpdateState::Idle;
+    if (LaunchUpdatedVersion())
+        DestroyWindow(hwnd_);  // the new version starts once this one has exited
+    else
+        Notify(L"Update installed", L"Exit SSMW and start it again to use the new version.");
 }
 
 void App::SetVisible(bool visible) {
@@ -258,7 +364,16 @@ LRESULT App::Handle(UINT message, WPARAM wParam, LPARAM lParam) {
             KillTimer(hwnd_, wParam);
             UpdateZOrder();
             return 0;
-
+        case WM_APP_UPDATE_CHECKED: {
+            const std::unique_ptr<UpdateCheck> check(reinterpret_cast<UpdateCheck*>(lParam));
+            UpdateChecked(*check);
+            return 0;
+        }
+        case WM_APP_UPDATE_INSTALLED: {
+            const std::unique_ptr<std::wstring> error(reinterpret_cast<std::wstring*>(lParam));
+            UpdateInstalled(*error);
+            return 0;
+        }
 
         case WM_WINDOWPOSCHANGING: {
             // Clicking a window normally raises it. Keep ours where it belongs.
@@ -305,7 +420,7 @@ LRESULT CALLBACK App::WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM 
     return hwnd == self_->hwnd_ ? self_->Handle(message, wParam, lParam) : DefWindowProcW(hwnd, message, wParam, lParam);
 }
 
-int App::Run(HINSTANCE instance) {
+int App::Run(HINSTANCE instance, bool afterUpdate) {
     self_ = this;
     instance_ = instance;
     showExisting_ = RegisterWindowMessageW(L"SSMW.ShowExisting");
@@ -315,6 +430,7 @@ int App::Run(HINSTANCE instance) {
         PostMessageW(HWND_BROADCAST, showExisting_, 0, 0);
         return 0;
     }
+    CleanUpAfterUpdate();
     if (FAILED(renderer_.Initialize())) {
         MessageBoxW(nullptr, L"Direct2D could not be started.", kDisplayName, MB_ICONERROR);
         return 1;
@@ -345,6 +461,8 @@ int App::Run(HINSTANCE instance) {
                                                ForegroundChanged, 0, 0, WINEVENT_OUTOFCONTEXT);
     sampler_.Start(hwnd_);
     sampler_.SetActive(true);
+    if (afterUpdate) Notify(L"SSMW updated", std::format(L"You now have version {}.", kVersion));
+    StartUpdateCheck(false);
 
     MSG message;
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
@@ -396,10 +514,33 @@ int LogSamples(const wchar_t* path) {
     return 0;
 }
 
+// "--check-update <file>": writes the result of an update check to a text file and exits.
+int LogUpdateCheck(const wchar_t* path) {
+    FILE* file = nullptr;
+    if (_wfopen_s(&file, path, L"w, ccs=UTF-8") != 0) return 1;
+    const UpdateCheck check = CheckForUpdate();
+    constexpr const wchar_t* results[] = {L"update-available", L"up-to-date", L"no-releases", L"failed"};
+    fwprintf(file, L"current=%s result=%s version=%s url=%s sha256=%hs error=%s\n", kVersion,
+             results[static_cast<int>(check.result)], check.release.version.c_str(), check.release.downloadUrl.c_str(),
+             check.release.sha256.c_str(), check.error.c_str());
+    fclose(file);
+    return 0;
+}
+
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     if (__argc == 3 && wcscmp(__wargv[1], L"--log") == 0) return LogSamples(__wargv[2]);
+    if (__argc == 3 && wcscmp(__wargv[1], L"--check-update") == 0) return LogUpdateCheck(__wargv[2]);
+
+    // Started by an update: wait for the previous version to exit, so it can't block this one.
+    const bool afterUpdate = __argc == 3 && wcscmp(__wargv[1], L"--after-update") == 0;
+    if (afterUpdate) {
+        if (const HANDLE previous = OpenProcess(SYNCHRONIZE, FALSE, wcstoul(__wargv[2], nullptr, 10))) {
+            WaitForSingleObject(previous, 15000);
+            CloseHandle(previous);
+        }
+    }
     App app;
-    return app.Run(instance);
+    return app.Run(instance, afterUpdate);
 }

@@ -1,0 +1,37 @@
+# Builds SSMW.exe and publishes it as a GitHub release when a version tag such as v1.2.3 is pushed.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write  # to create the release
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that the tag matches the version in the code
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $header = Get-Content src/resource.h -Raw
+          $string = [regex]::Match($header, '#define APP_VERSION_STRING "([^"]+)"').Groups[1].Value
+          $parts = foreach ($name in 'MAJOR', 'MINOR', 'PATCH') { [regex]::Match($header, "#define APP_VERSION_$name (\d+)").Groups[1].Value }
+          if ($string -ne ($parts -join '.')) { throw "src/resource.h is inconsistent: APP_VERSION_STRING is '$string' but the numbers are $($parts -join '.')" }
+          if ($env:TAG -ne "v$string") { throw "Tag $env:TAG doesn't match version $string in src/resource.h" }
+
+      - name: Build
+        shell: cmd
+        run: build.bat
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create $env:TAG build/SSMW.exe --title "SSMW $env:TAG" --generate-notes
