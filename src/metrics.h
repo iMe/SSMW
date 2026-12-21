@@ -19,6 +19,12 @@ struct Battery {
     std::optional<int> minutesRemaining;  // only while discharging
 };
 
+struct Drive {
+    wchar_t letter = 0;
+    double usedBytes = 0;
+    double totalBytes = 0;
+};
+
 // One reading of everything. An empty optional means this PC (or this sample) has no value.
 struct Snapshot {
     std::optional<double> cpuPercent;
@@ -29,6 +35,7 @@ struct Snapshot {
     std::optional<double> gpuMemoryBytes;
     std::optional<double> ramUsedBytes;
     std::optional<double> ramTotalBytes;
+    std::vector<Drive> drives;            // readable fixed drives, by letter
     std::optional<double> netDownBytesPerSec;
     std::optional<double> netUpBytesPerSec;
     std::optional<Battery> battery;
@@ -59,6 +66,7 @@ private:
 
     void SampleCounters(Snapshot& s);
     void SampleNetwork(Snapshot& s);
+    void SampleDrives(Snapshot& s);
 
     PDH_HQUERY query_ = nullptr;
     PDH_HCOUNTER cpuUtility_ = nullptr;
@@ -72,4 +80,7 @@ private:
 
     std::map<uint64_t, Octets> netPrevious_;
     std::chrono::steady_clock::time_point netTime_{};
+
+    std::vector<Drive> drives_;
+    std::chrono::steady_clock::time_point drivesTime_{};
 };

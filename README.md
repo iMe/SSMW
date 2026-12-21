@@ -1,6 +1,6 @@
 # System Widget
 
-A small desktop widget for Windows 11 that shows CPU, GPU, RAM, temperature, CPU power, network and battery.
+A small desktop widget for Windows 11 that shows CPU, GPU, RAM, drive space, temperature, CPU power, network and battery.
 It is plain C++ on Windows APIs: no third-party libraries, no kernel driver, no administrator rights.
 
 ## Build
@@ -28,6 +28,7 @@ Metrics the PC doesn't provide are left out.
 | Temperature | PDH `Thermal Zone Information`, hottest zone. The firmware decides what a zone measures |
 | GPU load, memory | PDH `GPU Engine` (busiest engine), `GPU Adapter Memory` (dedicated + shared) |
 | RAM | `GlobalMemoryStatusEx` |
+| Drive space | `GetDiskFreeSpaceExW` for each fixed drive, every 15 seconds |
 | Network | `GetIfTable2`, physical adapters only |
 | Battery | `GetSystemPowerStatus`, `CallNtPowerInformation` |
 

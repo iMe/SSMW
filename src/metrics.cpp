@@ -137,6 +137,29 @@ void Metrics::SampleNetwork(Snapshot& s) {
     netTime_ = now;
 }
 
+void Metrics::SampleDrives(Snapshot& s) {
+    // Free space changes slowly, so don't query the disks every second.
+    constexpr auto interval = std::chrono::seconds(15);
+    const auto now = std::chrono::steady_clock::now();
+    if (drivesTime_ == std::chrono::steady_clock::time_point{} || now - drivesTime_ >= interval) {
+        drivesTime_ = now;
+        drives_.clear();
+        const DWORD present = GetLogicalDrives();
+        for (int i = 0; i < 26; ++i) {
+            if (!(present & (1u << i))) continue;
+            const wchar_t root[] = {static_cast<wchar_t>(L'A' + i), L':', L'\\', L'\0'};
+            if (GetDriveTypeW(root) != DRIVE_FIXED) continue;
+            ULARGE_INTEGER total{};
+            ULARGE_INTEGER free{};
+            // Fails for drives that can't be read, such as unformatted ones or ones locked by BitLocker.
+            if (!GetDiskFreeSpaceExW(root, nullptr, &total, &free) || total.QuadPart == 0) continue;
+            drives_.push_back({root[0], static_cast<double>(total.QuadPart - free.QuadPart),
+                               static_cast<double>(total.QuadPart)});
+        }
+    }
+    s.drives = drives_;
+}
+
 static void SampleMemory(Snapshot& s) {
     MEMORYSTATUSEX memory{sizeof(memory)};
     if (!GlobalMemoryStatusEx(&memory)) return;
@@ -172,6 +195,7 @@ Snapshot Metrics::Sample() {
     SampleCounters(s);
     SampleNetwork(s);
     SampleMemory(s);
+    SampleDrives(s);
     SampleBattery(s);
     return s;
 }

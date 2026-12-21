@@ -407,6 +407,8 @@ int LogSamples(const wchar_t* path) {
         print("gpuMemB", s.gpuMemoryBytes);
         print("ramUsedB", s.ramUsedBytes);
         print("ramTotalB", s.ramTotalBytes);
+        for (const Drive& drive : s.drives)
+            fprintf(file, "%lc:=%.0f/%.0f ", drive.letter, drive.usedBytes, drive.totalBytes);
         print("downB/s", s.netDownBytesPerSec);
         print("upB/s", s.netUpBytesPerSec);
         if (s.battery) {

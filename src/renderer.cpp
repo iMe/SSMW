@@ -30,6 +30,7 @@ constexpr D2D1_COLOR_F kDetail{1, 1, 1, 0.65f};
 constexpr D2D1_COLOR_F kCpuColor{0.30f, 0.70f, 1.00f, 1};
 constexpr D2D1_COLOR_F kGpuColor{0.72f, 0.55f, 1.00f, 1};
 constexpr D2D1_COLOR_F kRamColor{0.30f, 0.82f, 0.62f, 1};
+constexpr D2D1_COLOR_F kDriveColor{0.98f, 0.70f, 0.33f, 1};
 
 constexpr wchar_t kMissing[] = L"\u2013";
 constexpr double kGiB = 1024.0 * 1024 * 1024;
@@ -43,6 +44,12 @@ std::wstring Rate(const std::optional<double>& bytesPerSec) {
     const double kib = *bytesPerSec / 1024;
     if (kib < 999.5) return std::format(L"{:.0f} KB/s", kib);
     return std::format(L"{:.1f} MB/s", kib / 1024);
+}
+
+std::wstring DriveDetail(const Drive& drive) {
+    const double totalGiB = drive.totalBytes / kGiB;
+    if (totalGiB >= 1000) return std::format(L"{:.2f} / {:.2f} TB", drive.usedBytes / kGiB / 1024, totalGiB / 1024);
+    return std::format(L"{:.0f} / {:.0f} GB", drive.usedBytes / kGiB, totalGiB);
 }
 
 std::wstring BatteryDetail(const Battery& b) {
@@ -102,6 +109,7 @@ float Renderer::Height() const {
     if (rows_.cpu) height += kGraphRow;
     if (rows_.gpu) height += kGraphRow;
     if (rows_.ram) height += kBarRow;
+    height += kBarRow * static_cast<float>(snapshot_.drives.size());
     for (const bool row : {rows_.temperature, rows_.power, rows_.network, rows_.battery})
         if (row) height += kTextRow;
     return height;
@@ -213,6 +221,13 @@ void Renderer::Paint(float height) {
                     known ? std::format(L"{:.1f} / {:.1f} GB", *s.ramUsedBytes / kGiB, *s.ramTotalBytes / kGiB) : L"",
                     known ? std::format(L"{:.0f}%", fraction * 100) : kMissing);
         Bar(y + kTextHeight + 4, fraction, kRamColor);
+        y += kBarRow;
+    }
+    for (const Drive& drive : s.drives) {
+        const double fraction = drive.usedBytes / drive.totalBytes;
+        const wchar_t label[] = {drive.letter, L':', L'\0'};
+        LabelledRow(y, label, DriveDetail(drive), std::format(L"{:.0f}%", fraction * 100));
+        Bar(y + kTextHeight + 4, fraction, kDriveColor);
         y += kBarRow;
     }
     if (rows_.temperature) {
