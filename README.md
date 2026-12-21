@@ -71,3 +71,7 @@ publishes it as a release, which is what the app's update check finds.
 
 Settings are stored in `HKCU\Software\SSMW`. "Start with Windows" adds a value to
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
+
+## License
+
+[MIT](LICENSE)
