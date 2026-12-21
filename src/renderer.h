@@ -24,7 +24,7 @@ public:
 private:
     // Rows stay once their metric has been seen, so a missed sample doesn't resize the widget.
     struct Rows {
-        bool cpu = false, gpu = false, ram = false, temperature = false, power = false, network = false,
+        bool cpu = false, cores = false, gpu = false, ram = false, temperature = false, power = false, network = false,
              battery = false;
     };
 
@@ -36,6 +36,7 @@ private:
               DWRITE_TEXT_ALIGNMENT alignment);
     void LabelledRow(float y, const wchar_t* label, const std::wstring& detail, const std::wstring& value);
     void Bar(float y, double fraction, D2D1_COLOR_F color);
+    void CoreBars(float y, const std::vector<double>& percents, D2D1_COLOR_F color);
     void Graph(float y, const std::deque<float>& history, D2D1_COLOR_F color);
 
     Microsoft::WRL::ComPtr<ID2D1Factory> d2d_;

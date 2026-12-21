@@ -400,6 +400,9 @@ int LogSamples(const wchar_t* path) {
         const Snapshot s = metrics.Sample();
         const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;
         print("cpu%", s.cpuPercent);
+        fprintf(file, "cores%%=");
+        for (const double percent : s.corePercents) fprintf(file, "%.0f,", percent);
+        fprintf(file, " ");
         print("cpuGHz", s.cpuGhz);
         print("cpuW", s.cpuWatts);
         print("tempC", s.temperatureC);

@@ -28,6 +28,7 @@ struct Drive {
 // One reading of everything. An empty optional means this PC (or this sample) has no value.
 struct Snapshot {
     std::optional<double> cpuPercent;
+    std::vector<double> corePercents;     // one per logical processor, in Windows' order
     std::optional<double> cpuGhz;
     std::optional<double> cpuWatts;
     std::optional<double> temperatureC;   // hottest ACPI thermal zone
@@ -70,6 +71,7 @@ private:
 
     PDH_HQUERY query_ = nullptr;
     PDH_HCOUNTER cpuUtility_ = nullptr;
+    PDH_HCOUNTER coreUtility_ = nullptr;
     PDH_HCOUNTER cpuFrequency_ = nullptr;
     PDH_HCOUNTER energy_ = nullptr;
     PDH_HCOUNTER thermal_ = nullptr;

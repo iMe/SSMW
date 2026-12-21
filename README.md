@@ -23,7 +23,7 @@ Metrics the PC doesn't provide are left out.
 
 | Metric | API |
 |---|---|
-| CPU load, clock | PDH `Processor Information`: `% Processor Utility`, `Actual Frequency` |
+| CPU load (total and per core), clock | PDH `Processor Information`: `% Processor Utility`, `Actual Frequency` |
 | CPU power | PDH `Energy Meter`, `*_PKG` instances |
 | Temperature | PDH `Thermal Zone Information`, hottest zone. The firmware decides what a zone measures |
 | GPU load, memory | PDH `GPU Engine` (busiest engine), `GPU Adapter Memory` (dedicated + shared) |

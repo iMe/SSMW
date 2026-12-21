@@ -9,16 +9,18 @@ using Microsoft::WRL::ComPtr;
 namespace {
 
 // All sizes are in device-independent pixels. Direct2D scales them to the monitor's DPI.
-constexpr float kWidth = 250;
-constexpr float kPadding = 14;
+constexpr float kWidth = 200;
+constexpr float kPadding = 12;
 constexpr float kTextHeight = 20;
 constexpr float kGraphHeight = 28;
+constexpr float kCoreHeight = 18;
 constexpr float kBarHeight = 4;
 constexpr float kGap = 10;
 constexpr float kCornerRadius = 10;
 constexpr size_t kHistoryLength = 60;
 
 constexpr float kGraphRow = kTextHeight + 4 + kGraphHeight + kGap;
+constexpr float kCoreRow = kCoreHeight + kGap;
 constexpr float kBarRow = kTextHeight + 4 + kBarHeight + kGap;
 constexpr float kTextRow = kTextHeight + 4;
 
@@ -52,10 +54,14 @@ std::wstring DriveDetail(const Drive& drive) {
     return std::format(L"{:.0f} / {:.0f} GB", drive.usedBytes / kGiB, totalGiB);
 }
 
+std::wstring Watts(double watts) {
+    return watts < 9.95 ? std::format(L"{:.1f} W", watts) : std::format(L"{:.0f} W", watts);
+}
+
 std::wstring BatteryDetail(const Battery& b) {
-    if (b.charging) return b.watts ? std::format(L"charging {:.1f} W", *b.watts) : L"charging";
+    if (b.charging) return b.watts ? L"charging " + Watts(*b.watts) : L"charging";
     if (b.pluggedIn) return L"plugged in";
-    std::wstring text = b.watts ? std::format(L"{:.1f} W", *b.watts) : L"on battery";
+    std::wstring text = b.watts ? Watts(*b.watts) : L"on battery";
     if (b.minutesRemaining) text += std::format(L" \u00B7 {}h {:02}m", *b.minutesRemaining / 60, *b.minutesRemaining % 60);
     return text;
 }
@@ -94,6 +100,7 @@ HRESULT Renderer::Initialize() {
 void Renderer::AddSample(const Snapshot& s) {
     snapshot_ = s;
     rows_.cpu |= s.cpuPercent.has_value();
+    rows_.cores |= !s.corePercents.empty();
     rows_.gpu |= s.gpuPercent.has_value();
     rows_.ram |= s.ramTotalBytes.has_value();
     rows_.temperature |= s.temperatureC.has_value();
@@ -107,6 +114,7 @@ void Renderer::AddSample(const Snapshot& s) {
 float Renderer::Height() const {
     float height = 2 * kPadding;
     if (rows_.cpu) height += kGraphRow;
+    if (rows_.cores) height += kCoreRow;
     if (rows_.gpu) height += kGraphRow;
     if (rows_.ram) height += kBarRow;
     height += kBarRow * static_cast<float>(snapshot_.drives.size());
@@ -208,6 +216,10 @@ void Renderer::Paint(float height) {
         Graph(y + kTextHeight + 4, cpuHistory_, kCpuColor);
         y += kGraphRow;
     }
+    if (rows_.cores) {
+        CoreBars(y, s.corePercents, kCpuColor);
+        y += kCoreRow;
+    }
     if (rows_.gpu) {
         LabelledRow(y, L"GPU", s.gpuMemoryBytes ? std::format(L"{:.1f} GB", *s.gpuMemoryBytes / kGiB) : L"",
                     Percent(s.gpuPercent));
@@ -239,8 +251,10 @@ void Renderer::Paint(float height) {
         y += kTextRow;
     }
     if (rows_.network) {
-        LabelledRow(y, L"Net", L"",
-                    std::format(L"\u2193 {}   \u2191 {}", Rate(s.netDownBytesPerSec), Rate(s.netUpBytesPerSec)));
+        // Download on the left, upload on the right. The arrows and units make a label unnecessary.
+        const D2D1_RECT_F row{kPadding, y, kWidth - kPadding, y + kTextHeight};
+        Text(L"\u2193 " + Rate(s.netDownBytesPerSec), valueFont_.Get(), row, kLabel, DWRITE_TEXT_ALIGNMENT_LEADING);
+        Text(L"\u2191 " + Rate(s.netUpBytesPerSec), valueFont_.Get(), row, kLabel, DWRITE_TEXT_ALIGNMENT_TRAILING);
         y += kTextRow;
     }
     if (rows_.battery) {
@@ -257,7 +271,7 @@ void Renderer::Text(const std::wstring& text, IDWriteTextFormat* format, D2D1_RE
 }
 
 void Renderer::LabelledRow(float y, const wchar_t* label, const std::wstring& detail, const std::wstring& value) {
-    constexpr float valueColumn = 44;  // fits "100%"; longer values only appear in rows without a detail
+    constexpr float valueColumn = 40;  // fits "100%"; longer values only appear in rows without a detail
     const float right = kWidth - kPadding;
     const float bottom = y + kTextHeight;
     Text(label, labelFont_.Get(), {kPadding, y, right, bottom}, kLabel, DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -273,6 +287,21 @@ void Renderer::Bar(float y, double fraction, D2D1_COLOR_F color) {
     target_->FillRoundedRectangle({{kPadding, y, kWidth - kPadding, y + kBarHeight}, radius, radius}, brush_.Get());
     brush_->SetColor(color);
     target_->FillRoundedRectangle({{kPadding, y, kPadding + width, y + kBarHeight}, radius, radius}, brush_.Get());
+}
+
+void Renderer::CoreBars(float y, const std::vector<double>& percents, D2D1_COLOR_F color) {
+    if (percents.empty()) return;
+    const float slot = (kWidth - 2 * kPadding) / static_cast<float>(percents.size());
+    const float gap = std::min(3.0f, slot * 0.25f);  // narrower on CPUs with many cores
+    const float bottom = y + kCoreHeight;
+    for (size_t i = 0; i < percents.size(); ++i) {
+        const float left = kPadding + slot * static_cast<float>(i) + gap / 2;
+        const float right = left + slot - gap;
+        brush_->SetColor(kTrack);
+        target_->FillRectangle({left, y, right, bottom}, brush_.Get());
+        brush_->SetColor(color);
+        target_->FillRectangle({left, bottom - kCoreHeight * static_cast<float>(percents[i] / 100), right, bottom}, brush_.Get());
+    }
 }
 
 void Renderer::Graph(float y, const std::deque<float>& history, D2D1_COLOR_F color) {
