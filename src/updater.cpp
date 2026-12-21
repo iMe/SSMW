@@ -3,6 +3,7 @@
 #include "resource.h"
 
 #include <bcrypt.h>
+#include <combaseapi.h>
 #include <winhttp.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Data.Json.h>
@@ -116,12 +117,16 @@ std::wstring ProgramPath() {
     return path;
 }
 
-// Windows Runtime classes, such as the JSON parser, need the thread to join an apartment.
-class Apartment {
-public:
-    Apartment() { winrt::init_apartment(winrt::apartment_type::multi_threaded); }
-    ~Apartment() { winrt::uninit_apartment(); }
-};
+// Windows Runtime classes, such as the JSON parser, need a COM apartment. Keep the process-wide
+// one alive until the app exits: C++/WinRT caches the classes' factories, and ending the
+// apartment after a check would unload their code, so the next check would crash.
+void EnsureApartment() {
+    static const bool started = [] {
+        CO_MTA_USAGE_COOKIE cookie{};
+        return SUCCEEDED(CoIncrementMTAUsage(&cookie));
+    }();
+    (void)started;
+}
 
 }  // namespace
 
@@ -158,7 +163,7 @@ UpdateCheck CheckForUpdate() {
     }
 
     try {
-        const Apartment apartment;
+        EnsureApartment();
         JsonObject release;
         if (!JsonObject::TryParse(winrt::to_hstring(body), release)) {
             check.error = L"GitHub sent an invalid answer.";
