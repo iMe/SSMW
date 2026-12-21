@@ -13,8 +13,8 @@ The result is `build\SystemWidget.exe`, a standalone file.
 
 ## Use
 
-- The widget stays in the top right corner of the main screen.
-- Right-click the widget or its tray icon for the options. Left-click the tray icon to show or hide it.
+- The widget stays in the top right corner of the main screen. Clicks pass through it to what's underneath.
+- Right-click the tray icon for the options. Left-click it to show or hide the widget.
 - `SystemWidget.exe --log samples.txt` writes five samples to a file and exits, to see what a PC reports.
 
 Metrics the PC doesn't provide are left out.

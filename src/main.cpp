@@ -258,12 +258,7 @@ LRESULT App::Handle(UINT message, WPARAM wParam, LPARAM lParam) {
             UpdateZOrder();
             return 0;
 
-        case WM_RBUTTONUP: {
-            POINT at{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
-            ClientToScreen(hwnd_, &at);
-            ShowMenu(at);
-            return 0;
-        }
+
         case WM_WINDOWPOSCHANGING: {
             // Clicking a window normally raises it. Keep ours where it belongs.
             auto* position = reinterpret_cast<WINDOWPOS*>(lParam);
@@ -335,7 +330,8 @@ int App::Run(HINSTANCE instance) {
     windowClass.lpszClassName = kAppName;
     RegisterClassExW(&windowClass);
 
-    constexpr DWORD exStyle = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+    // WS_EX_TRANSPARENT with WS_EX_LAYERED lets all mouse input pass through to the windows below.
+    constexpr DWORD exStyle = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
     if (!CreateWindowExW(exStyle, kAppName, L"System Widget", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, instance, nullptr))
         return 1;
     anchor_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP | WS_DISABLED, 0, 0, 0, 0,
