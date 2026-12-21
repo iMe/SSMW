@@ -15,10 +15,10 @@ if not exist build mkdir build
 rc /nologo /i src /fo build\app.res src\app.rc || exit /b 1
 cl /nologo /MP /std:c++20 /O2 /W4 /WX /EHsc /MT /utf-8 /permissive- ^
    /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /D_WIN32_WINNT=0x0A00 ^
-   /Fobuild\ /Febuild\SystemWidget.exe src\main.cpp src\metrics.cpp src\renderer.cpp build\app.res ^
+   /Fobuild\ /Febuild\SSMW.exe src\main.cpp src\metrics.cpp src\renderer.cpp build\app.res ^
    /link /SUBSYSTEM:WINDOWS /MANIFEST:NO ^
    user32.lib gdi32.lib shell32.lib advapi32.lib comctl32.lib d2d1.lib dwrite.lib pdh.lib iphlpapi.lib powrprof.lib || exit /b 1
-echo Built build\SystemWidget.exe
+echo Built build\SSMW.exe
 exit /b 0
 
 :notools

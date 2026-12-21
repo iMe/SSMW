@@ -1,4 +1,4 @@
-# System Widget
+# Simple System Monitor Widget (SSMW)
 
 A small desktop widget for Windows 11 that shows CPU, GPU, RAM, drive space, temperature, CPU power, network and battery.
 It is plain C++ on Windows APIs: no third-party libraries, no kernel driver, no administrator rights.
@@ -9,13 +9,13 @@ Needs Visual Studio Build Tools with the C++ workload and a Windows 11 SDK.
 
     .\build.bat
 
-The result is `build\SystemWidget.exe`, a standalone file.
+The result is `build\SSMW.exe`, a standalone file.
 
 ## Use
 
 - The widget stays in the top right corner of the main screen. Clicks pass through it to what's underneath.
 - Right-click the tray icon for the options. Left-click it to show or hide the widget.
-- `SystemWidget.exe --log samples.txt` writes five samples to a file and exits, to see what a PC reports.
+- `SSMW.exe --log samples.txt` writes five samples to a file and exits, to see what a PC reports.
 
 Metrics the PC doesn't provide are left out.
 
@@ -39,5 +39,5 @@ Metrics the PC doesn't provide are left out.
 - `src/renderer.*` draws the widget with Direct2D and DirectWrite.
 - `src/main.cpp` has the window, tray icon, settings and sampling thread.
 
-Settings are stored in `HKCU\Software\SystemWidget`. "Start with Windows" adds a value to
+Settings are stored in `HKCU\Software\SSMW`. "Start with Windows" adds a value to
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.

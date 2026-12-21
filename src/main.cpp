@@ -14,8 +14,9 @@
 
 namespace {
 
-constexpr wchar_t kAppName[] = L"SystemWidget";
-constexpr wchar_t kSettingsKey[] = L"Software\\SystemWidget";
+constexpr wchar_t kAppName[] = L"SSMW";  // window class, startup entry and other internal names
+constexpr wchar_t kDisplayName[] = L"Simple System Monitor Widget";
+constexpr wchar_t kSettingsKey[] = L"Software\\SSMW";
 constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr DWORD kSampleIntervalMs = 1000;
 constexpr int kMargin = 12;  // distance from the screen edges, in device-independent pixels
@@ -139,7 +140,7 @@ void App::AddTrayIcon() {
     data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
     data.uCallbackMessage = WM_APP_TRAY;
     data.hIcon = icon_;
-    wcscpy_s(data.szTip, L"System Widget");
+    wcscpy_s(data.szTip, kDisplayName);
     Shell_NotifyIconW(NIM_ADD, &data);
     data.uVersion = NOTIFYICON_VERSION_4;
     Shell_NotifyIconW(NIM_SETVERSION, &data);
@@ -307,15 +308,15 @@ LRESULT CALLBACK App::WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM 
 int App::Run(HINSTANCE instance) {
     self_ = this;
     instance_ = instance;
-    showExisting_ = RegisterWindowMessageW(L"SystemWidget.ShowExisting");
+    showExisting_ = RegisterWindowMessageW(L"SSMW.ShowExisting");
 
-    const HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\SystemWidget.SingleInstance");
+    const HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\SSMW.SingleInstance");
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
         PostMessageW(HWND_BROADCAST, showExisting_, 0, 0);
         return 0;
     }
     if (FAILED(renderer_.Initialize())) {
-        MessageBoxW(nullptr, L"Direct2D could not be started.", L"System Widget", MB_ICONERROR);
+        MessageBoxW(nullptr, L"Direct2D could not be started.", kDisplayName, MB_ICONERROR);
         return 1;
     }
 
@@ -332,7 +333,7 @@ int App::Run(HINSTANCE instance) {
 
     // WS_EX_TRANSPARENT with WS_EX_LAYERED lets all mouse input pass through to the windows below.
     constexpr DWORD exStyle = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-    if (!CreateWindowExW(exStyle, kAppName, L"System Widget", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, instance, nullptr))
+    if (!CreateWindowExW(exStyle, kAppName, kDisplayName, WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, instance, nullptr))
         return 1;
     anchor_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP | WS_DISABLED, 0, 0, 0, 0,
                               nullptr, nullptr, instance, nullptr);
