@@ -1,0 +1,41 @@
+# System Widget
+
+A small desktop widget for Windows 11 that shows CPU, GPU, RAM, temperature, CPU power, network and battery.
+It is plain C++ on Windows APIs: no third-party libraries, no kernel driver, no administrator rights.
+
+## Build
+
+Needs Visual Studio Build Tools with the C++ workload and a Windows 11 SDK.
+
+    .\build.bat
+
+The result is `build\SystemWidget.exe`, a standalone file.
+
+## Use
+
+- Drag the widget anywhere. Its position is remembered.
+- Right-click the widget or its tray icon for the options. Left-click the tray icon to show or hide it.
+- `SystemWidget.exe --log samples.txt` writes five samples to a file and exits, to see what a PC reports.
+
+Metrics the PC doesn't provide are left out.
+
+## Where the numbers come from
+
+| Metric | API |
+|---|---|
+| CPU load, clock | PDH `Processor Information`: `% Processor Utility`, `Actual Frequency` |
+| CPU power | PDH `Energy Meter`, `*_PKG` instances |
+| Temperature | PDH `Thermal Zone Information`, hottest zone. The firmware decides what a zone measures |
+| GPU load, memory | PDH `GPU Engine` (busiest engine), `GPU Adapter Memory` (dedicated + shared) |
+| RAM | `GlobalMemoryStatusEx` |
+| Network | `GetIfTable2`, physical adapters only |
+| Battery | `GetSystemPowerStatus`, `CallNtPowerInformation` |
+
+## Code
+
+- `src/metrics.*` reads the metrics.
+- `src/renderer.*` draws the widget with Direct2D and DirectWrite.
+- `src/main.cpp` has the window, tray icon, settings and sampling thread.
+
+Settings are stored in `HKCU\Software\SystemWidget`. "Start with Windows" adds a value to
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.

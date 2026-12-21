@@ -1,0 +1,75 @@
+#pragma once
+
+#include <winsock2.h>
+#include <windows.h>
+#include <pdh.h>
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <vector>
+
+struct Battery {
+    int percent = 0;
+    bool pluggedIn = false;
+    bool charging = false;
+    std::optional<double> watts;          // magnitude of the charge or discharge rate
+    std::optional<int> minutesRemaining;  // only while discharging
+};
+
+// One reading of everything. An empty optional means this PC (or this sample) has no value.
+struct Snapshot {
+    std::optional<double> cpuPercent;
+    std::optional<double> cpuGhz;
+    std::optional<double> cpuWatts;
+    std::optional<double> temperatureC;   // hottest ACPI thermal zone
+    std::optional<double> gpuPercent;
+    std::optional<double> gpuMemoryBytes;
+    std::optional<double> ramUsedBytes;
+    std::optional<double> ramTotalBytes;
+    std::optional<double> netDownBytesPerSec;
+    std::optional<double> netUpBytesPerSec;
+    std::optional<Battery> battery;
+};
+
+// Reads system metrics through documented Windows APIs, without elevation.
+// Not thread-safe: create and use it on one thread.
+class Metrics {
+public:
+    Metrics();
+    ~Metrics();
+    Metrics(const Metrics&) = delete;
+    Metrics& operator=(const Metrics&) = delete;
+
+    // Rates are averaged over the time since the previous call.
+    Snapshot Sample();
+
+private:
+    struct Octets {
+        uint64_t in = 0;
+        uint64_t out = 0;
+    };
+
+    PDH_HCOUNTER AddCounter(const wchar_t* path);
+    std::optional<double> ReadValue(PDH_HCOUNTER counter) const;
+    template <class Visitor>
+    void ReadInstances(PDH_HCOUNTER counter, Visitor visit);
+
+    void SampleCounters(Snapshot& s);
+    void SampleNetwork(Snapshot& s);
+
+    PDH_HQUERY query_ = nullptr;
+    PDH_HCOUNTER cpuUtility_ = nullptr;
+    PDH_HCOUNTER cpuFrequency_ = nullptr;
+    PDH_HCOUNTER energy_ = nullptr;
+    PDH_HCOUNTER thermal_ = nullptr;
+    PDH_HCOUNTER gpuEngine_ = nullptr;
+    PDH_HCOUNTER gpuDedicated_ = nullptr;
+    PDH_HCOUNTER gpuShared_ = nullptr;
+    std::vector<std::byte> buffer_;
+
+    std::map<uint64_t, Octets> netPrevious_;
+    std::chrono::steady_clock::time_point netTime_{};
+};
