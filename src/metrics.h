@@ -78,8 +78,8 @@ private:
     void SampleDrives(Snapshot& s);
 
     PDH_HQUERY query_ = nullptr;
-    PDH_HCOUNTER cpuUtility_ = nullptr;
-    PDH_HCOUNTER coreUtility_ = nullptr;
+    PDH_HCOUNTER cpuTime_ = nullptr;
+    PDH_HCOUNTER coreTime_ = nullptr;
     PDH_HCOUNTER cpuFrequency_ = nullptr;
     PDH_HCOUNTER energy_ = nullptr;
     PDH_HCOUNTER thermal_ = nullptr;

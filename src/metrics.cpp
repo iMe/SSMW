@@ -15,8 +15,8 @@ Metrics::Metrics() {
         query_ = nullptr;
     } else {
         // Counters this PC doesn't have stay null and are reported as "no value".
-        cpuUtility_ = AddCounter(L"\\Processor Information(_Total)\\% Processor Utility");
-        coreUtility_ = AddCounter(L"\\Processor Information(*)\\% Processor Utility");
+        cpuTime_ = AddCounter(L"\\Processor Information(_Total)\\% Processor Time");
+        coreTime_ = AddCounter(L"\\Processor Information(*)\\% Processor Time");
         cpuFrequency_ = AddCounter(L"\\Processor Information(_Total)\\Actual Frequency");
         energy_ = AddCounter(L"\\Energy Meter(*)\\Power");
         thermal_ = AddCounter(L"\\Thermal Zone Information(*)\\High Precision Temperature");
@@ -90,12 +90,12 @@ void Metrics::FindEfficiencyCores() {
 void Metrics::SampleCounters(Snapshot& s) {
     if (!query_ || PdhCollectQueryData(query_) != ERROR_SUCCESS) return;
 
-    // Utility is relative to the base clock, so it passes 100 when boosting. Task Manager caps it too.
-    if (auto v = ReadValue(cpuUtility_)) s.cpuPercent = std::clamp(*v, 0.0, 100.0);
+    // Time, not Utility: Utility is scaled by the boost clock and reads about twice what Task Manager shows.
+    if (auto v = ReadValue(cpuTime_)) s.cpuPercent = std::clamp(*v, 0.0, 100.0);
 
     // Instances are "group,number", plus "group,_Total" and "_Total". Sorted by number, not as text.
     std::map<std::pair<int, int>, double> cores;
-    ReadInstances(coreUtility_, [&](std::wstring_view name, double percent) {
+    ReadInstances(coreTime_, [&](std::wstring_view name, double percent) {
         const size_t comma = name.find(L',');
         if (comma == std::wstring_view::npos || name.ends_with(L"_Total")) return;
         const int group = _wtoi(std::wstring(name.substr(0, comma)).c_str());

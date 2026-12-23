@@ -52,7 +52,7 @@ publishes it as a release, which is what the app's update check finds.
 
 | Metric | API |
 |---|---|
-| CPU load (total and per core), clock | PDH `Processor Information`: `% Processor Utility`, `Actual Frequency` |
+| CPU load (total and per core), clock | PDH `Processor Information`: `% Processor Time`, `Actual Frequency` |
 | Core type | `GetLogicalProcessorInformationEx`. Efficiency cores are teal, performance cores blue. The graph shows the average of each type |
 | CPU power | PDH `Energy Meter`, `*_PKG` instances |
 | Temperature | PDH `Thermal Zone Information`, hottest zone. The firmware decides what a zone measures |
